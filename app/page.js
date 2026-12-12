@@ -112,10 +112,17 @@ export default function Home() {
   const [file, setFile] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null); 
   const [dmsList, setDmsList] = useState([]);
+  const [theme, setTheme] = useState('dark'); 
+  const [isUploading, setIsUploading] = useState(false);
 
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
+  const profilePicRef = useRef(null);
   const isOnlineRef = useRef(false);
+
+  useEffect(() => {
+    document.body.className = theme;
+  }, [theme]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -213,7 +220,20 @@ export default function Home() {
     const b = session.user.id < otherId ? otherId : session.user.id;
     let { data } = await supabase.from('dms').select('*').eq('user_a', a).eq('user_b', b).maybeSingle();
     if (!data) { const ins = await supabase.from('dms').insert({ user_a: a, user_b: b }).select().single(); data = ins.data; }
-    setActiveRoom(null); setDmId(data.id); setDmWith(users.find(u => u.id === otherId) || users.find(u => u.id === otherId) || { username: 'User' });
+    setActiveRoom(null); setDmId(data.id); setDmWith(users.find(u => u.id === otherId) || { username: 'User' });
+  }
+
+  async function uploadAvatar(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    setIsUploading(true);
+    const path = `avatars/${session.user.id}-${Date.now()}.jpg`;
+    const { error } = await supabase.storage.from('chat-images').upload(path, file);
+    if (error) { alert(error.message); setIsUploading(false); return; }
+    const publicUrl = supabase.storage.from('chat-images').getPublicUrl(path).data.publicUrl;
+    await supabase.from('profiles').update({ avatar_url: publicUrl }).eq('id', session.user.id);
+    setMe(prev => ({ ...prev, avatar_url: publicUrl }));
+    setIsUploading(false);
   }
 
   async function uploadImage() {
@@ -227,28 +247,12 @@ export default function Home() {
   async function send() {
     if (!text.trim() && !file) return;
     const msgText = text;
-    
     setText(''); 
-    
     const image_url = await uploadImage();
-    setFile(null); 
-    if (fileRef.current) fileRef.current.value = '';
-
-    const newMsg = {
-      id: Date.now().toString(), 
-      sender_id: session.user.id,
-      content: msgText || null,
-      image_url,
-      created_at: new Date().toISOString()
-    };
-
-    if (dmId) {
-      setDmMsgs(prev => [...prev, newMsg]);
-      await supabase.from('dm_messages').insert({ dm_id: dmId, sender_id: session.user.id, content: msgText || null, image_url });
-    } else if (activeRoom) {
-      setMsgs(prev => [...prev, newMsg]);
-      await supabase.from('messages').insert({ room_id: activeRoom.id, sender_id: session.user.id, content: msgText || null, image_url });
-    }
+    setFile(null); if (fileRef.current) fileRef.current.value = '';
+    const newMsg = { id: Date.now().toString(), sender_id: session.user.id, content: msgText || null, image_url, created_at: new Date().toISOString() };
+    if (dmId) { setDmMsgs(prev => [...prev, newMsg]); await supabase.from('dm_messages').insert({ dm_id: dmId, sender_id: session.user.id, content: msgText || null, image_url }); }
+    else if (activeRoom) { setMsgs(prev => [...prev, newMsg]); await supabase.from('messages').insert({ room_id: activeRoom.id, sender_id: session.user.id, content: msgText || null, image_url }); }
   }
 
   async function createRoom() {
@@ -256,11 +260,13 @@ export default function Home() {
     if (n) { await supabase.from('rooms').insert({ name: n, created_by: session.user.id }); const { data } = await supabase.from('rooms').select('*').order('created_at'); setRooms(data || []); }
   }
 
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+
   if (!session) return <Auth onSessionExpired={sessionExpired} />;
-  const activeChat = dmId ? { name: dmWith?.username || 'Chat' } : activeRoom ? { name: '#' + activeRoom.name } : null;
+  const activeChat = dmId ? { name: dmWith?.username || 'Chat', avatar: dmWith?.avatar_url } : activeRoom ? { name: '#' + activeRoom.name, avatar: null } : null;
 
   const parseProfileDetails = (avatar_url) => {
-    if (!avatar_url) return { age: 'N/A', state: 'N/A' };
+    if (!avatar_url || avatar_url.startsWith('http')) return { age: 'N/A', state: 'N/A' };
     const match = avatar_url.match(/AGE:(\d+),STATE:([^,]+)/);
     return match ? { age: match[1], state: match[2] } : { age: 'N/A', state: 'N/A' };
   };
@@ -271,51 +277,42 @@ export default function Home() {
         <div className="sidebar-header">
           <div className="header-top">
             <h2>Messages</h2>
-            {tab === 'chats' && <div className="online-count"><div className="online-dot-small"></div> {users.length} Online</div>}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="theme-toggle" onClick={toggleTheme}>{theme === 'dark' ? '☀️' : '🌙'}</button>
+              {tab === 'chats' && <div className="online-count"><div className="online-dot-small"></div> {users.length}</div>}
+            </div>
           </div>
           <div className="tabs">
             <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>Direct</button>
             <button className={tab === 'rooms' ? 'active' : ''} onClick={() => setTab('rooms')}>Rooms</button>
           </div>
-          {tab === 'chats' && <input className="search" placeholder="Search conversations..." value={search} onChange={e => setSearch(e.target.value)} />}
+          {tab === 'chats' && <input className="search" placeholder="Search..." value={search} onChange={e => setSearch(e.target.value)} />}
         </div>
         
         <div className="list">
           {tab === 'chats' && dmsList.map(dm => {
             const otherId = dm.user_a === session.user.id ? dm.user_b : dm.user_a;
             const otherUser = users.find(u => u.id === otherId) || { username: 'User', gender: '' };
-            
             return (
               <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); }}>
                 <div className="avatar" onClick={(e) => { e.stopPropagation(); if(otherUser.id) setSelectedUser(otherUser); }}>
-                  {otherUser.username?.[0]?.toUpperCase() || '?'}
+                  {otherUser.avatar_url && otherUser.avatar_url.startsWith('http') ? <img src={otherUser.avatar_url} alt="" /> : (otherUser.username?.[0]?.toUpperCase() || '?')}
                   {users.find(u => u.id === otherId) && <div className="online-dot"></div>}
                 </div>
                 <div className="item-text">
-                  <div className="item-top">
-                    <div className="item-name">{otherUser.username}</div>
-                    {dm.lastMsg && <div className="item-time">{formatTime(dm.lastMsg.created_at)}</div>}
-                  </div>
-                  <div className="item-sub">
-                    {dm.lastMsg ? (dm.lastMsg.image_url ? '📷 Photo' : dm.lastMsg.content) : 'No messages yet'}
-                  </div>
+                  <div className="item-top"><div className="item-name">{otherUser.username}</div>{dm.lastMsg && <div className="item-time">{formatTime(dm.lastMsg.created_at)}</div>}</div>
+                  <div className="item-sub">{dm.lastMsg ? (dm.lastMsg.image_url ? '📷 Photo' : dm.lastMsg.content) : 'No messages yet'}</div>
                 </div>
               </div>
             );
           })}
-
-          {tab === 'chats' && dmsList.length === 0 && (
-            <div style={{ padding: 20, color: '#8e8e93', fontSize: 13, textAlign: 'center' }}>No chats yet. Click on 'Rooms' to start or wait for online users.</div>
-          )}
           
-          {tab === 'chats' && users.length > 0 && (
-             <div style={{ padding: '20px 12px 10px', fontSize: 12, color: '#8e8e93', fontWeight: 600 }}>ONLINE USERS</div>
-          )}
+          {tab === 'chats' && users.length > 0 && (<div style={{ padding: '20px 12px 10px', fontSize: 12, color: '#8e8e93', fontWeight: 600 }}>ONLINE USERS</div>)}
 
           {tab === 'chats' && filteredUsers.filter(u => !dmsList.some(d => d.user_a === u.id || d.user_b === u.id)).map(u => (
             <div key={u.id} className="list-item" onClick={() => openDM(u.id)}>
               <div className="avatar" onClick={(e) => { e.stopPropagation(); setSelectedUser(u); }}>
-                {u.username?.[0]?.toUpperCase() || '?'}
+                {u.avatar_url && u.avatar_url.startsWith('http') ? <img src={u.avatar_url} alt="" /> : (u.username?.[0]?.toUpperCase() || '?')}
                 <div className="online-dot"></div>
               </div>
               <div className="item-text">
@@ -340,7 +337,13 @@ export default function Home() {
           )}
         </div>
         <div className="sidebar-footer">
-          <span>@{me?.username || 'me'}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="avatar" style={{ width: 32, height: 32 }} onClick={() => profilePicRef.current?.click()}>
+              {me?.avatar_url && me.avatar_url.startsWith('http') ? <img src={me.avatar_url} alt="" /> : (me?.username?.[0]?.toUpperCase() || '?')}
+            </div>
+            <span>@{me?.username || 'me'} {isUploading && '...'}</span>
+            <input type="file" ref={profilePicRef} hidden accept="image/*" onChange={uploadAvatar} />
+          </div>
           <button onClick={() => supabase.auth.signOut()}>Sign out</button>
         </div>
       </aside>
@@ -371,7 +374,7 @@ export default function Home() {
             <div className="composer">
               <input type="file" ref={fileRef} accept="image/*" hidden onChange={e => setFile(e.target.files[0])} />
               <button className="icon-btn" onClick={() => fileRef.current?.click()}>📎</button>
-              <input type="text" placeholder="Message..." value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+              <input type="text" placeholder="iMessage" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
               <button className="send-btn" onClick={send}>↑</button>
             </div>
           </>
