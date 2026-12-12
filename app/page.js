@@ -162,15 +162,17 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // 1. ONLINE PRESENCE TRACKING
   useEffect(() => {
     if (!session) return;
     const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
     room.on('presence', { event: 'sync' }, () => {
       const state = room.presenceState();
       const onlineIds = Object.keys(state);
+      
       if (onlineIds.length > 0) {
         supabase.from('profiles').select('*').in('id', onlineIds).then(({ data }) => {
-          setUsers(data ? data.filter(u => u.id !== session.user.id) : []);
+          if (data) setUsers(data.filter(u => u.id !== session.user.id));
         });
       } else {
         setUsers([]);
@@ -184,17 +186,19 @@ export default function Home() {
     return () => { supabase.removeChannel(room); };
   }, [session]);
 
+  // LOAD ME
   useEffect(() => {
     if (!session) return;
     supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => setMe(data));
   }, [session]);
 
+  // LOAD ROOMS
   useEffect(() => {
     if (!session) return;
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
-  // 2. REAL-TIME DM LIST & AUTO REFRESH
+  // 2. REAL-TIME DM LIST & NOTIFICATION
   useEffect(() => {
     if (!session) return;
     
@@ -220,10 +224,12 @@ export default function Home() {
         loadDMs(); 
         const newMsg = payload.new;
         
+        // Auto refresh if message is in the chat we are currently viewing
         if (newMsg.dm_id === currentDmId.current) {
           window.location.reload(); 
         }
         
+        // Show red dot for other chats
         if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
           setHasNewMsg(true);
           setHighlightedDm(newMsg.dm_id);
@@ -234,17 +240,29 @@ export default function Home() {
     return () => supabase.removeChannel(ch);
   }, [session]);
 
+  // 3. REAL-TIME ROOM MESSAGES
   useEffect(() => {
     if (!activeRoom) return;
     supabase.from('messages').select('*').eq('room_id', activeRoom.id).order('created_at').then(({ data }) => setMsgs(data || []));
-    const ch = supabase.channel('room-' + activeRoom.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${activeRoom.id}` }, p => setMsgs(m => [...m, p.new])).subscribe();
+    
+    const ch = supabase.channel('room-live-' + activeRoom.id)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${activeRoom.id}` }, 
+        payload => setMsgs(m => [...m, payload.new])
+      ).subscribe();
+      
     return () => supabase.removeChannel(ch);
   }, [activeRoom]);
 
+  // 4. REAL-TIME DM MESSAGES (INSIDE CHAT)
   useEffect(() => {
     if (!dmId) return;
     supabase.from('dm_messages').select('*').eq('dm_id', dmId).order('created_at').then(({ data }) => setDmMsgs(data || []));
-    const ch = supabase.channel('dm-' + dmId).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${dmId}` }, p => setDmMsgs(m => [...m, p.new])).subscribe();
+    
+    const ch = supabase.channel('dm-live-' + dmId)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${dmId}` }, 
+        payload => setDmMsgs(m => [...m, payload.new])
+      ).subscribe();
+      
     return () => supabase.removeChannel(ch);
   }, [dmId]);
 
