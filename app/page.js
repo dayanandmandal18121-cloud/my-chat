@@ -122,8 +122,8 @@ function Auth({ onSessionExpired }) {
 export default function Home() {
   const [session, setSession] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [tab, setTab] = useState('chats'); // For desktop 'chats' | 'rooms' | 'online'
-  const [mobileTab, setMobileTab] = useState('chats'); // For mobile 'online' | 'chats' | 'rooms' | 'profile'
+  const [tab, setTab] = useState('chats');
+  const [mobileTab, setMobileTab] = useState('chats');
   const [me, setMe] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
@@ -163,7 +163,6 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // PRESENCE TRACKING
   useEffect(() => {
     if (!session) return;
     const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
@@ -216,15 +215,17 @@ export default function Home() {
     
     loadDMs(); 
     
-    const ch = supabase.channel('dms-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
-      loadDMs();
-      const newMsg = payload.new;
-      if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
-        setHasNewMsg(true);
-        setHighlightedDm(newMsg.dm_id);
-        setTimeout(() => setHighlightedDm(null), 3000);
-      }
-    }).subscribe();
+    const ch = supabase.channel('custom-dms-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
+        loadDMs();
+        const newMsg = payload.new;
+        if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
+          setHasNewMsg(true);
+          setHighlightedDm(newMsg.dm_id);
+          setTimeout(() => setHighlightedDm(null), 3000);
+        }
+      })
+      .subscribe();
     
     return () => supabase.removeChannel(ch);
   }, [session]);
