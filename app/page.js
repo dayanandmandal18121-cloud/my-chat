@@ -13,6 +13,7 @@ const IconBack = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="non
 const IconChat = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>;
 const IconRooms = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>;
 const IconProfile = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>;
+const IconOnline = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="3" fill="currentColor"></circle></svg>;
 
 function Auth({ onSessionExpired }) {
   const [email, setEmail] = useState('');
@@ -121,8 +122,8 @@ function Auth({ onSessionExpired }) {
 export default function Home() {
   const [session, setSession] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [tab, setTab] = useState('chats');
-  const [mobileTab, setMobileTab] = useState('chats');
+  const [tab, setTab] = useState('chats'); // For desktop 'chats' | 'rooms' | 'online'
+  const [mobileTab, setMobileTab] = useState('chats'); // For mobile 'online' | 'chats' | 'rooms' | 'profile'
   const [me, setMe] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
@@ -139,10 +140,15 @@ export default function Home() {
   const [theme, setTheme] = useState('dark'); 
   const [isUploading, setIsUploading] = useState(false);
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
+  const [hasNewMsg, setHasNewMsg] = useState(false);
+  const [highlightedDm, setHighlightedDm] = useState(null);
 
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
   const profilePicRef = useRef(null);
+  const currentDmId = useRef(dmId); 
+
+  useEffect(() => { currentDmId.current = dmId; }, [dmId]);
 
   useEffect(() => {
     document.body.className = theme;
@@ -157,16 +163,13 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // ONLINE PRESENCE TRACKING
+  // PRESENCE TRACKING
   useEffect(() => {
     if (!session) return;
     const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
-
     room.on('presence', { event: 'sync' }, () => {
       const state = room.presenceState();
       const onlineIds = Object.keys(state);
-      
-      // Fetch details of everyone online
       if (onlineIds.length > 0) {
         supabase.from('profiles').select('*').in('id', onlineIds).then(({ data }) => {
           setUsers(data ? data.filter(u => u.id !== session.user.id) : []);
@@ -175,29 +178,25 @@ export default function Home() {
         setUsers([]);
       }
     });
-
     room.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         await room.track({ online_at: new Date().toISOString() });
       }
     });
-
     return () => { supabase.removeChannel(room); };
   }, [session]);
 
-  // LOAD ME
   useEffect(() => {
     if (!session) return;
     supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => setMe(data));
   }, [session]);
 
-  // LOAD ROOMS
   useEffect(() => {
     if (!session) return;
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
-  // LOAD DMs LIST
+  // REAL-TIME DM LIST UPDATE & NOTIFICATION
   useEffect(() => {
     if (!session) return;
     const loadDMs = () => {
@@ -214,12 +213,22 @@ export default function Home() {
         }));
       });
     };
-    loadDMs();
-    const ch = supabase.channel('dms-live').on('postgres_changes', { event: '*', schema: 'public', table: 'dm_messages' }, loadDMs).subscribe();
+    
+    loadDMs(); 
+    
+    const ch = supabase.channel('dms-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
+      loadDMs();
+      const newMsg = payload.new;
+      if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
+        setHasNewMsg(true);
+        setHighlightedDm(newMsg.dm_id);
+        setTimeout(() => setHighlightedDm(null), 3000);
+      }
+    }).subscribe();
+    
     return () => supabase.removeChannel(ch);
   }, [session]);
 
-  // LOAD ROOM MSGS
   useEffect(() => {
     if (!activeRoom) return;
     supabase.from('messages').select('*').eq('room_id', activeRoom.id).order('created_at').then(({ data }) => setMsgs(data || []));
@@ -227,7 +236,6 @@ export default function Home() {
     return () => supabase.removeChannel(ch);
   }, [activeRoom]);
 
-  // LOAD DM MSGS
   useEffect(() => {
     if (!dmId) return;
     supabase.from('dm_messages').select('*').eq('dm_id', dmId).order('created_at').then(({ data }) => setDmMsgs(data || []));
@@ -243,6 +251,7 @@ export default function Home() {
 
   async function openDM(otherId) {
     setSelectedUser(null); 
+    setHasNewMsg(false);
     const a = session.user.id < otherId ? session.user.id : otherId;
     const b = session.user.id < otherId ? otherId : session.user.id;
     let { data } = await supabase.from('dms').select('*').eq('user_a', a).eq('user_b', b).maybeSingle();
@@ -324,8 +333,9 @@ export default function Home() {
             </div>
           </div>
           <div className="tabs">
-            <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>Direct</button>
+            <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>Chats</button>
             <button className={tab === 'rooms' ? 'active' : ''} onClick={() => setTab('rooms')}>Rooms</button>
+            <button className={tab === 'online' ? 'active' : ''} onClick={() => setTab('online')}>Online</button>
           </div>
           {tab === 'chats' && <input className="search" placeholder="Search..." value={search} onChange={e => setSearch(e.target.value)} />}
         </div>
@@ -335,7 +345,7 @@ export default function Home() {
             const otherId = dm.user_a === session.user.id ? dm.user_b : dm.user_a;
             const otherUser = users.find(u => u.id === otherId) || { username: 'User', gender: '' };
             return (
-              <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); setIsMobileChatOpen(true); }}>
+              <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''} ${highlightedDm === dm.id ? 'highlight' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); setIsMobileChatOpen(true); setHasNewMsg(false); }}>
                 <div className="avatar" onClick={(e) => { e.stopPropagation(); if(otherUser.id) setSelectedUser(otherUser); }}>
                   {otherUser.avatar_url && otherUser.avatar_url.startsWith('http') ? <img src={otherUser.avatar_url} alt="" /> : (otherUser.username?.[0]?.toUpperCase() || '?')}
                   {users.find(u => u.id === otherId) && <div className="online-dot"></div>}
@@ -347,10 +357,8 @@ export default function Home() {
               </div>
             );
           })}
-          
-          {tab === 'chats' && users.length > 0 && (<div style={{ padding: '20px 12px 10px', fontSize: 12, color: '#8e8e93', fontWeight: 600 }}>ONLINE USERS</div>)}
 
-          {tab === 'chats' && filteredUsers.filter(u => !dmsList.some(d => d.user_a === u.id || d.user_b === u.id)).map(u => (
+          {tab === 'online' && filteredUsers.map(u => (
             <div key={u.id} className="list-item" onClick={() => openDM(u.id)}>
               <div className="avatar" onClick={(e) => { e.stopPropagation(); setSelectedUser(u); }}>
                 {u.avatar_url && u.avatar_url.startsWith('http') ? <img src={u.avatar_url} alt="" /> : (u.username?.[0]?.toUpperCase() || '?')}
@@ -430,8 +438,12 @@ export default function Home() {
       </main>
 
       <div className="mobile-dockbar">
-        <button className={mobileTab === 'chats' ? 'active' : ''} onClick={() => { setMobileTab('chats'); setTab('chats'); closeChat(); }}>
+        <button className={mobileTab === 'online' ? 'active' : ''} onClick={() => { setMobileTab('online'); setTab('online'); closeChat(); }}>
+          <IconOnline /> Online
+        </button>
+        <button className={mobileTab === 'chats' ? 'active' : ''} onClick={() => { setMobileTab('chats'); setTab('chats'); closeChat(); setHasNewMsg(false); }}>
           <IconChat /> Chats
+          {hasNewMsg && <div className="nav-dot"></div>}
         </button>
         <button className={mobileTab === 'rooms' ? 'active' : ''} onClick={() => { setMobileTab('rooms'); setTab('rooms'); closeChat(); }}>
           <IconRooms /> Rooms
