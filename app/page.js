@@ -123,7 +123,6 @@ export default function Home() {
   const [session, setSession] = useState(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [tab, setTab] = useState('chats');
-  const [mobileTab, setMobileTab] = useState('chats');
   const [me, setMe] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
@@ -163,6 +162,7 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // 1. PRESENCE TRACKING (ONLINE USERS)
   useEffect(() => {
     if (!session) return;
     const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
@@ -195,9 +195,10 @@ export default function Home() {
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
-  // REAL-TIME DM LIST UPDATE & NOTIFICATION
+  // 2. REAL-TIME DM LIST & AUTO REFRESH
   useEffect(() => {
     if (!session) return;
+    
     const loadDMs = () => {
       supabase.from('dms').select('*').or(`user_a.eq.${session.user.id},user_b.eq.${session.user.id}`).then(async ({ data }) => {
         if (!data) return;
@@ -215,32 +216,50 @@ export default function Home() {
     
     loadDMs(); 
     
-    const ch = supabase.channel('custom-dms-live')
+    const ch = supabase.channel('global-notifications')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
-        loadDMs();
+        loadDMs(); 
         const newMsg = payload.new;
+        
+        // Auto refresh if message is in the chat we are currently viewing
+        if (newMsg.dm_id === currentDmId.current) {
+          window.location.reload(); 
+        }
+        
+        // Show red dot for other chats
         if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
           setHasNewMsg(true);
           setHighlightedDm(newMsg.dm_id);
           setTimeout(() => setHighlightedDm(null), 3000);
         }
-      })
-      .subscribe();
-    
+      }).subscribe();
+      
     return () => supabase.removeChannel(ch);
   }, [session]);
 
+  // 3. REAL-TIME ROOM MESSAGES
   useEffect(() => {
     if (!activeRoom) return;
     supabase.from('messages').select('*').eq('room_id', activeRoom.id).order('created_at').then(({ data }) => setMsgs(data || []));
-    const ch = supabase.channel('room-' + activeRoom.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${activeRoom.id}` }, p => setMsgs(m => [...m, p.new])).subscribe();
+    
+    const ch = supabase.channel('room-live-' + activeRoom.id)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${activeRoom.id}` }, 
+        payload => setMsgs(m => [...m, payload.new])
+      ).subscribe();
+      
     return () => supabase.removeChannel(ch);
   }, [activeRoom]);
 
+  // 4. REAL-TIME DM MESSAGES (INSIDE CHAT)
   useEffect(() => {
     if (!dmId) return;
     supabase.from('dm_messages').select('*').eq('dm_id', dmId).order('created_at').then(({ data }) => setDmMsgs(data || []));
-    const ch = supabase.channel('dm-' + dmId).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${dmId}` }, p => setDmMsgs(m => [...m, p.new])).subscribe();
+    
+    const ch = supabase.channel('dm-live-' + dmId)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${dmId}` }, 
+        payload => setDmMsgs(m => [...m, payload.new])
+      ).subscribe();
+      
     return () => supabase.removeChannel(ch);
   }, [dmId]);
 
@@ -318,146 +337,148 @@ export default function Home() {
 
   return (
     <div className="app">
-      <aside className="sidebar" style={{ display: (isMobileChatOpen) ? 'none' : 'flex' }}>
-        <div className="sidebar-header">
-          <div className="header-top">
-            <h2>Messages</h2>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button className="theme-toggle" onClick={toggleTheme}>
-                {theme === 'dark' ? (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-                ) : (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                )}
-              </button>
-              {tab === 'chats' && <div className="online-count"><div className="online-dot-small"></div> {users.length} Online</div>}
+      <div className="app-body">
+        <aside className="sidebar">
+          <div className="sidebar-header">
+            <div className="header-top">
+              <h2>Messages</h2>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="theme-toggle" onClick={toggleTheme}>
+                  {theme === 'dark' ? (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+                  ) : (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                  )}
+                </button>
+                {tab === 'chats' && <div className="online-count"><div className="online-dot-small"></div> {users.length} Online</div>}
+              </div>
             </div>
+            <div className="tabs">
+              <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>Chats</button>
+              <button className={tab === 'rooms' ? 'active' : ''} onClick={() => setTab('rooms')}>Rooms</button>
+              <button className={tab === 'online' ? 'active' : ''} onClick={() => setTab('online')}>Online</button>
+            </div>
+            {tab === 'chats' && <input className="search" placeholder="Search..." value={search} onChange={e => setSearch(e.target.value)} />}
           </div>
-          <div className="tabs">
-            <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>Chats</button>
-            <button className={tab === 'rooms' ? 'active' : ''} onClick={() => setTab('rooms')}>Rooms</button>
-            <button className={tab === 'online' ? 'active' : ''} onClick={() => setTab('online')}>Online</button>
-          </div>
-          {tab === 'chats' && <input className="search" placeholder="Search..." value={search} onChange={e => setSearch(e.target.value)} />}
-        </div>
-        
-        <div className="list">
-          {tab === 'chats' && dmsList.map(dm => {
-            const otherId = dm.user_a === session.user.id ? dm.user_b : dm.user_a;
-            const otherUser = users.find(u => u.id === otherId) || { username: 'User', gender: '' };
-            return (
-              <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''} ${highlightedDm === dm.id ? 'highlight' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); setIsMobileChatOpen(true); setHasNewMsg(false); }}>
-                <div className="avatar" onClick={(e) => { e.stopPropagation(); if(otherUser.id) setSelectedUser(otherUser); }}>
-                  {otherUser.avatar_url && otherUser.avatar_url.startsWith('http') ? <img src={otherUser.avatar_url} alt="" /> : (otherUser.username?.[0]?.toUpperCase() || '?')}
-                  {users.find(u => u.id === otherId) && <div className="online-dot"></div>}
+          
+          <div className="list">
+            {tab === 'chats' && dmsList.map(dm => {
+              const otherId = dm.user_a === session.user.id ? dm.user_b : dm.user_a;
+              const otherUser = users.find(u => u.id === otherId) || { username: 'User', gender: '' };
+              return (
+                <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''} ${highlightedDm === dm.id ? 'highlight' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); setIsMobileChatOpen(true); setHasNewMsg(false); }}>
+                  <div className="avatar" onClick={(e) => { e.stopPropagation(); if(otherUser.id) setSelectedUser(otherUser); }}>
+                    {otherUser.avatar_url && otherUser.avatar_url.startsWith('http') ? <img src={otherUser.avatar_url} alt="" /> : (otherUser.username?.[0]?.toUpperCase() || '?')}
+                    {users.find(u => u.id === otherId) && <div className="online-dot"></div>}
+                  </div>
+                  <div className="item-text">
+                    <div className="item-top"><div className="item-name">{otherUser.username}</div>{dm.lastMsg && <div className="item-time">{formatTime(dm.lastMsg.created_at)}</div>}</div>
+                    <div className="item-sub">{dm.lastMsg ? (dm.lastMsg.image_url ? '📷 Photo' : dm.lastMsg.content) : 'No messages yet'}</div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {tab === 'online' && filteredUsers.map(u => (
+              <div key={u.id} className="list-item" onClick={() => openDM(u.id)}>
+                <div className="avatar" onClick={(e) => { e.stopPropagation(); setSelectedUser(u); }}>
+                  {u.avatar_url && u.avatar_url.startsWith('http') ? <img src={u.avatar_url} alt="" /> : (u.username?.[0]?.toUpperCase() || '?')}
+                  <div className="online-dot"></div>
                 </div>
                 <div className="item-text">
-                  <div className="item-top"><div className="item-name">{otherUser.username}</div>{dm.lastMsg && <div className="item-time">{formatTime(dm.lastMsg.created_at)}</div>}</div>
-                  <div className="item-sub">{dm.lastMsg ? (dm.lastMsg.image_url ? '📷 Photo' : dm.lastMsg.content) : 'No messages yet'}</div>
+                  <div className="item-top"><div className="item-name">{u.username}</div></div>
+                  <div className="item-sub">{u.gender}</div>
                 </div>
               </div>
-            );
-          })}
+            ))}
 
-          {tab === 'online' && filteredUsers.map(u => (
-            <div key={u.id} className="list-item" onClick={() => openDM(u.id)}>
-              <div className="avatar" onClick={(e) => { e.stopPropagation(); setSelectedUser(u); }}>
-                {u.avatar_url && u.avatar_url.startsWith('http') ? <img src={u.avatar_url} alt="" /> : (u.username?.[0]?.toUpperCase() || '?')}
-                <div className="online-dot"></div>
+            {tab === 'rooms' && (
+              <>
+                {rooms.map(r => (
+                  <div key={r.id} className={`list-item ${activeRoom?.id === r.id ? 'active' : ''}`} onClick={() => { setDmId(null); setActiveRoom(r); setIsMobileChatOpen(true); }}>
+                    <div className="avatar">#</div>
+                    <div className="item-text"><div className="item-name">{r.name}</div></div>
+                  </div>
+                ))}
+                <div className="list-item" onClick={createRoom} style={{ color: '#0a84ff' }}>
+                  <div className="avatar">+</div><div className="item-text"><div className="item-name">New room</div></div>
+                </div>
+              </>
+            )}
+          </div>
+          <div className="sidebar-footer">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="avatar" style={{ width: 32, height: 32 }} onClick={() => profilePicRef.current?.click()}>
+                {me?.avatar_url && me.avatar_url.startsWith('http') ? <img src={me.avatar_url} alt="" /> : (me?.username?.[0]?.toUpperCase() || '?')}
               </div>
-              <div className="item-text">
-                <div className="item-top"><div className="item-name">{u.username}</div></div>
-                <div className="item-sub">{u.gender}</div>
-              </div>
+              <span>@{me?.username || 'me'} {isUploading && '...'}</span>
+              <input type="file" ref={profilePicRef} hidden accept="image/*" onChange={uploadAvatar} />
             </div>
-          ))}
+            <button onClick={() => supabase.auth.signOut()}>Sign out</button>
+          </div>
+        </aside>
 
-          {tab === 'rooms' && (
+        <main className={`chat ${isMobileChatOpen ? 'active' : ''}`}>
+          {!activeChat ? (
+            <div className="empty">Select a chat or room</div>
+          ) : (
             <>
-              {rooms.map(r => (
-                <div key={r.id} className={`list-item ${activeRoom?.id === r.id ? 'active' : ''}`} onClick={() => { setDmId(null); setActiveRoom(r); setIsMobileChatOpen(true); }}>
-                  <div className="avatar">#</div>
-                  <div className="item-text"><div className="item-name">{r.name}</div></div>
+              <header className="chat-header">
+                <div style={{ display: 'flex', alignItems: 'center' }}>
+                  <button className="back-btn" onClick={closeChat}>
+                    <IconBack />
+                  </button>
+                  <h3>{activeChat.name}</h3>
                 </div>
-              ))}
-              <div className="list-item" onClick={createRoom} style={{ color: '#0a84ff' }}>
-                <div className="avatar">+</div><div className="item-text"><div className="item-name">New room</div></div>
+              </header>
+              <div className="messages">
+                {(dmId ? dmMsgs : msgs).map(m => {
+                  const mine = m.sender_id === session.user.id;
+                  const other = users.find(u => u.id === m.sender_id);
+                  return (
+                    <div key={m.id} className={`bubble-row ${mine ? 'me' : ''}`}>
+                      <div className={`bubble ${mine ? 'me' : 'them'}`}>
+                        {!mine && <div style={{ fontSize: 11, color: '#0a84ff', marginBottom: 4 }}>{other?.username || 'User'}</div>}
+                        {m.content}
+                        {m.image_url && <img src={m.image_url} />}
+                        <div className="t">{formatTime(m.created_at)}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div ref={bottomRef} />
+              </div>
+              <div className="composer">
+                <input type="file" ref={fileRef} accept="image/*" hidden onChange={e => setFile(e.target.files[0])} />
+                <button className="icon-btn" onClick={() => fileRef.current?.click()}>📎</button>
+                <input type="text" placeholder="iMessage" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+                <button className="send-btn" onClick={send}>↑</button>
               </div>
             </>
           )}
-        </div>
-        <div className="sidebar-footer">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="avatar" style={{ width: 32, height: 32 }} onClick={() => profilePicRef.current?.click()}>
-              {me?.avatar_url && me.avatar_url.startsWith('http') ? <img src={me.avatar_url} alt="" /> : (me?.username?.[0]?.toUpperCase() || '?')}
-            </div>
-            <span>@{me?.username || 'me'} {isUploading && '...'}</span>
-            <input type="file" ref={profilePicRef} hidden accept="image/*" onChange={uploadAvatar} />
-          </div>
-          <button onClick={() => supabase.auth.signOut()}>Sign out</button>
-        </div>
-      </aside>
-
-      <main className={`chat ${isMobileChatOpen ? 'active' : ''}`}>
-        {!activeChat ? (
-          <div className="empty">Select a chat or room</div>
-        ) : (
-          <>
-            <header className="chat-header">
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <button className="back-btn" onClick={closeChat}>
-                  <IconBack />
-                </button>
-                <h3>{activeChat.name}</h3>
-              </div>
-            </header>
-            <div className="messages">
-              {(dmId ? dmMsgs : msgs).map(m => {
-                const mine = m.sender_id === session.user.id;
-                const other = users.find(u => u.id === m.sender_id);
-                return (
-                  <div key={m.id} className={`bubble-row ${mine ? 'me' : ''}`}>
-                    <div className={`bubble ${mine ? 'me' : 'them'}`}>
-                      {!mine && <div style={{ fontSize: 11, color: '#0a84ff', marginBottom: 4 }}>{other?.username || 'User'}</div>}
-                      {m.content}
-                      {m.image_url && <img src={m.image_url} />}
-                      <div className="t">{formatTime(m.created_at)}</div>
-                    </div>
-                  </div>
-                );
-              })}
-              <div ref={bottomRef} />
-            </div>
-            <div className="composer">
-              <input type="file" ref={fileRef} accept="image/*" hidden onChange={e => setFile(e.target.files[0])} />
-              <button className="icon-btn" onClick={() => fileRef.current?.click()}>📎</button>
-              <input type="text" placeholder="iMessage" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
-              <button className="send-btn" onClick={send}>↑</button>
-            </div>
-          </>
-        )}
-      </main>
+        </main>
+      </div>
 
       <div className="mobile-dockbar">
-        <button className={mobileTab === 'online' ? 'active' : ''} onClick={() => { setMobileTab('online'); setTab('online'); closeChat(); }}>
+        <button className={tab === 'online' ? 'active' : ''} onClick={() => { setTab('online'); closeChat(); }}>
           <IconOnline /> Online
         </button>
-        <button className={mobileTab === 'chats' ? 'active' : ''} onClick={() => { setMobileTab('chats'); setTab('chats'); closeChat(); setHasNewMsg(false); }}>
+        <button className={tab === 'chats' ? 'active' : ''} onClick={() => { setTab('chats'); closeChat(); setHasNewMsg(false); }}>
           <IconChat /> Chats
           {hasNewMsg && <div className="nav-dot"></div>}
         </button>
-        <button className={mobileTab === 'rooms' ? 'active' : ''} onClick={() => { setMobileTab('rooms'); setTab('rooms'); closeChat(); }}>
+        <button className={tab === 'rooms' ? 'active' : ''} onClick={() => { setTab('rooms'); closeChat(); }}>
           <IconRooms /> Rooms
         </button>
-        <button className={mobileTab === 'profile' ? 'active' : ''} onClick={() => { setMobileTab('profile'); closeChat(); }}>
+        <button className={tab === 'profile' ? 'active' : ''} onClick={() => { setTab('profile'); closeChat(); }}>
           <IconProfile /> Profile
         </button>
       </div>
 
-      {mobileTab === 'profile' && !isMobileChatOpen && (
+      {tab === 'profile' && !isMobileChatOpen && (
         <div className="mobile-tab-profile" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: 'calc(100vh - 60px)', zIndex: 50, background: theme === 'dark' ? '#000' : '#f2f2f7' }}>
           <div style={{ position: 'absolute', top: 20, left: 20 }}>
-             <button className="back-btn" onClick={() => { setMobileTab('chats'); setTab('chats'); }}><IconBack /></button>
+             <button className="back-btn" onClick={() => { setTab('chats'); }}><IconBack /></button>
           </div>
           <div style={{ marginTop: '80px', textAlign: 'center' }}>
             <h2 style={{ marginBottom: '30px' }}>My Profile</h2>
