@@ -267,59 +267,6 @@ export default function Home() {
 
   return (
     <div className="app">
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-        * { box-sizing: border-box; }
-        body { margin: 0; font-family: 'Inter', -apple-system, sans-serif; background: #000; color: #ededed; }
-        .app { display: grid; grid-template-columns: 320px 1fr; height: 100vh; background: #000; }
-        .sidebar { background: #09090b; border-right: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; }
-        .sidebar-header { padding: 24px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-        .header-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-        .header-top h2 { margin: 0; font-size: 20px; color: #fff; }
-        .online-count { background: rgba(50, 215, 75, 0.15); color: #32d74b; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
-        .online-dot-small { width: 6px; height: 6px; background: #32d74b; border-radius: 50%; display: inline-block; }
-        .tabs { display: flex; gap: 4px; margin-bottom: 16px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 10px; }
-        .tabs button { flex: 1; padding: 8px; border-radius: 8px; border: none; background: transparent; color: #8e8e93; cursor: pointer; font-size: 13px; }
-        .tabs button.active { background: rgba(255,255,255,0.1); color: #fff; }
-        .search { width: 100%; padding: 10px; border-radius: 10px; border: none; background: rgba(255,255,255,0.05); color: #fff; margin-bottom: 12px; }
-        .list { flex: 1; overflow-y: auto; padding: 8px; }
-        .list-item { display: flex; gap: 12px; padding: 12px; align-items: center; border-radius: 12px; cursor: pointer; }
-        .list-item:hover { background: rgba(255,255,255,0.05); }
-        .list-item.active { background: rgba(10,132,255,0.1); }
-        .avatar { width: 40px; height: 40px; border-radius: 50%; background: #2c2c2e; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; position: relative; flex-shrink: 0; }
-        .avatar .online-dot { position: absolute; bottom: 0; right: 0; width: 12px; height: 12px; background: #32d74b; border: 2px solid #09090b; border-radius: 50%; }
-        .item-text { flex: 1; overflow: hidden; }
-        .item-top { display: flex; justify-content: space-between; margin-bottom: 2px; }
-        .item-name { font-size: 14px; color: #fff; font-weight: 500; }
-        .item-time { font-size: 11px; color: #8e8e93; }
-        .item-sub { font-size: 12px; color: #8e8e93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .sidebar-footer { padding: 16px 20px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; color: #8e8e93; font-size: 13px; }
-        .sidebar-footer button { background: none; border: none; color: #ff453a; cursor: pointer; }
-        .chat { display: flex; flex-direction: column; background: #000; }
-        .chat-header { padding: 20px 32px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-        .chat-header h3 { margin: 0; color: #fff; }
-        .messages { flex: 1; overflow-y: auto; padding: 32px; display: flex; flex-direction: column; gap: 6px; }
-        .bubble-row { display: flex; justify-content: flex-start; margin-bottom: 4px; }
-        .bubble-row.me { justify-content: flex-end; }
-        .bubble { max-width: 60%; padding: 10px 16px; border-radius: 20px; font-size: 14px; line-height: 1.5; word-wrap: break-word; }
-        .bubble.me { background: #0a84ff; color: #fff; border-bottom-right-radius: 4px; }
-        .bubble.them { background: #1c1c1e; color: #fff; border-bottom-left-radius: 4px; border: 1px solid rgba(255,255,255,0.05); }
-        .bubble img { max-width: 250px; border-radius: 12px; display: block; margin-top: 8px; }
-        .bubble .t { font-size: 10px; opacity: 0.5; margin-top: 6px; text-align: right; }
-        .composer { padding: 20px 32px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; gap: 12px; }
-        .composer input[type=text] { flex: 1; padding: 14px 20px; border-radius: 24px; border: none; background: #1c1c1e; color: #fff; outline: none; }
-        .icon-btn { background: transparent; border: none; color: #8e8e93; font-size: 20px; cursor: pointer; }
-        .send-btn { background: #0a84ff; border: none; color: #fff; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-        .empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #8e8e93; }
-        .modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-        .modal-content { background: #1c1c1e; border-radius: 24px; width: 320px; padding: 30px; text-align: center; border: 1px solid rgba(255,255,255,0.1); }
-        .modal-avatar { width: 80px; height: 80px; border-radius: 50%; background: #0a84ff; display: flex; align-items: center; justify-content: center; font-size: 32px; color: #fff; margin: 0 auto 16px; }
-        .modal-name { font-size: 20px; color: #fff; margin-bottom: 6px; }
-        .modal-details { color: #8e8e93; margin-bottom: 20px; }
-        .modal-btn { width: 100%; padding: 12px; background: #0a84ff; color: #fff; border: none; border-radius: 12px; cursor: pointer; margin-bottom: 10px; font-weight: 500; }
-        .modal-btn.close { background: transparent; color: #8e8e93; border: 1px solid rgba(255,255,255,0.1); }
-      `}</style>
-
       <aside className="sidebar">
         <div className="sidebar-header">
           <div className="header-top">
