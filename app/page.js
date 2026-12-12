@@ -114,6 +114,7 @@ export default function Home() {
   const [dmsList, setDmsList] = useState([]);
   const [theme, setTheme] = useState('dark'); 
   const [isUploading, setIsUploading] = useState(false);
+  const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
 
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
@@ -221,6 +222,7 @@ export default function Home() {
     let { data } = await supabase.from('dms').select('*').eq('user_a', a).eq('user_b', b).maybeSingle();
     if (!data) { const ins = await supabase.from('dms').insert({ user_a: a, user_b: b }).select().single(); data = ins.data; }
     setActiveRoom(null); setDmId(data.id); setDmWith(users.find(u => u.id === otherId) || { username: 'User' });
+    setIsMobileChatOpen(true);
   }
 
   async function uploadAvatar(e) {
@@ -294,7 +296,7 @@ export default function Home() {
             const otherId = dm.user_a === session.user.id ? dm.user_b : dm.user_a;
             const otherUser = users.find(u => u.id === otherId) || { username: 'User', gender: '' };
             return (
-              <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); }}>
+              <div key={dm.id} className={`list-item ${dmId === dm.id ? 'active' : ''}`} onClick={() => { setActiveRoom(null); setDmId(dm.id); setDmWith(otherUser); setIsMobileChatOpen(true); }}>
                 <div className="avatar" onClick={(e) => { e.stopPropagation(); if(otherUser.id) setSelectedUser(otherUser); }}>
                   {otherUser.avatar_url && otherUser.avatar_url.startsWith('http') ? <img src={otherUser.avatar_url} alt="" /> : (otherUser.username?.[0]?.toUpperCase() || '?')}
                   {users.find(u => u.id === otherId) && <div className="online-dot"></div>}
@@ -325,7 +327,7 @@ export default function Home() {
           {tab === 'rooms' && (
             <>
               {rooms.map(r => (
-                <div key={r.id} className={`list-item ${activeRoom?.id === r.id ? 'active' : ''}`} onClick={() => { setDmId(null); setActiveRoom(r); }}>
+                <div key={r.id} className={`list-item ${activeRoom?.id === r.id ? 'active' : ''}`} onClick={() => { setDmId(null); setActiveRoom(r); setIsMobileChatOpen(true); }}>
                   <div className="avatar">#</div>
                   <div className="item-text"><div className="item-name">{r.name}</div></div>
                 </div>
@@ -348,12 +350,17 @@ export default function Home() {
         </div>
       </aside>
 
-      <main className="chat">
+      <main className={`chat ${isMobileChatOpen ? 'active' : ''}`}>
         {!activeChat ? (
           <div className="empty">Select a chat or room</div>
         ) : (
           <>
-            <header className="chat-header"><h3>{activeChat.name}</h3></header>
+            <header className="chat-header">
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <button className="back-btn" onClick={() => setIsMobileChatOpen(false)}>←</button>
+                <h3>{activeChat.name}</h3>
+              </div>
+            </header>
             <div className="messages">
               {(dmId ? dmMsgs : msgs).map(m => {
                 const mine = m.sender_id === session.user.id;
@@ -384,7 +391,9 @@ export default function Home() {
       {selectedUser && (
         <div className="modal-overlay" onClick={() => setSelectedUser(null)}>
           <div className="modal-content" onClick={e => e.stopPropagation()}>
-            <div className="modal-avatar">{selectedUser.username?.[0]?.toUpperCase() || '?'}</div>
+            <div className="modal-avatar">
+              {selectedUser.avatar_url && selectedUser.avatar_url.startsWith('http') ? <img src={selectedUser.avatar_url} alt="" /> : (selectedUser.username?.[0]?.toUpperCase() || '?')}
+            </div>
             <div className="modal-name">{selectedUser.username}</div>
             <div className="modal-details">
               {(() => {
