@@ -9,10 +9,10 @@ const supabase = createClient(
 
 const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+const IconBack = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>;
 const IconChat = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>;
 const IconRooms = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>;
 const IconProfile = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>;
-const IconBack = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>;
 
 function Auth({ onSessionExpired }) {
   const [email, setEmail] = useState('');
@@ -143,7 +143,6 @@ export default function Home() {
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
   const profilePicRef = useRef(null);
-  const isOnlineRef = useRef(false);
 
   useEffect(() => {
     document.body.className = theme;
@@ -158,46 +157,47 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // ONLINE PRESENCE TRACKING
   useEffect(() => {
     if (!session) return;
-    if (!isOnlineRef.current) {
-      supabase.from('profiles').update({ is_online: true }).eq('id', session.user.id).then();
-      isOnlineRef.current = true;
-    }
-    const handleUnload = () => supabase.from('profiles').update({ is_online: false }).eq('id', session.user.id).then();
-    window.addEventListener('beforeunload', handleUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleUnload);
-      supabase.from('profiles').update({ is_online: false }).eq('id', session.user.id).then();
-    };
-  }, [session]);
+    const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
 
-  useEffect(() => {
-    if (!session) return;
-    const checkExpiry = setInterval(() => {
-      const savedTime = localStorage.getItem('guest_login_time');
-      if (savedTime && Date.now() - parseInt(savedTime) > 2 * 60 * 60 * 1000) {
-        supabase.auth.signOut(); setSessionExpired(true);
-        localStorage.removeItem('guest_email'); localStorage.removeItem('guest_pass'); localStorage.removeItem('guest_login_time');
+    room.on('presence', { event: 'sync' }, () => {
+      const state = room.presenceState();
+      const onlineIds = Object.keys(state);
+      
+      // Fetch details of everyone online
+      if (onlineIds.length > 0) {
+        supabase.from('profiles').select('*').in('id', onlineIds).then(({ data }) => {
+          setUsers(data ? data.filter(u => u.id !== session.user.id) : []);
+        });
+      } else {
+        setUsers([]);
       }
-    }, 10000);
-    return () => clearInterval(checkExpiry);
+    });
+
+    room.subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await room.track({ online_at: new Date().toISOString() });
+      }
+    });
+
+    return () => { supabase.removeChannel(room); };
   }, [session]);
 
+  // LOAD ME
   useEffect(() => {
     if (!session) return;
     supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => setMe(data));
-    const load = () => supabase.from('profiles').select('*').eq('is_online', true).neq('id', session.user.id).then(({ data }) => setUsers(data || []));
-    load();
-    const ch = supabase.channel('profiles-live').on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, load).subscribe();
-    return () => supabase.removeChannel(ch);
   }, [session]);
 
+  // LOAD ROOMS
   useEffect(() => {
     if (!session) return;
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
+  // LOAD DMs LIST
   useEffect(() => {
     if (!session) return;
     const loadDMs = () => {
@@ -219,6 +219,7 @@ export default function Home() {
     return () => supabase.removeChannel(ch);
   }, [session]);
 
+  // LOAD ROOM MSGS
   useEffect(() => {
     if (!activeRoom) return;
     supabase.from('messages').select('*').eq('room_id', activeRoom.id).order('created_at').then(({ data }) => setMsgs(data || []));
@@ -226,6 +227,7 @@ export default function Home() {
     return () => supabase.removeChannel(ch);
   }, [activeRoom]);
 
+  // LOAD DM MSGS
   useEffect(() => {
     if (!dmId) return;
     supabase.from('dm_messages').select('*').eq('dm_id', dmId).order('created_at').then(({ data }) => setDmMsgs(data || []));
@@ -293,6 +295,7 @@ export default function Home() {
   }
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+  const closeChat = () => { setIsMobileChatOpen(false); setActiveRoom(null); setDmId(null); };
 
   if (!session) return <Auth onSessionExpired={sessionExpired} />;
   const activeChat = dmId ? { name: dmWith?.username || 'Chat', avatar: dmWith?.avatar_url } : activeRoom ? { name: '#' + activeRoom.name, avatar: null } : null;
@@ -393,7 +396,7 @@ export default function Home() {
           <>
             <header className="chat-header">
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <button className="back-btn" onClick={() => setIsMobileChatOpen(false)}>
+                <button className="back-btn" onClick={closeChat}>
                   <IconBack />
                 </button>
                 <h3>{activeChat.name}</h3>
@@ -427,20 +430,23 @@ export default function Home() {
       </main>
 
       <div className="mobile-dockbar">
-        <button className={mobileTab === 'chats' ? 'active' : ''} onClick={() => { setMobileTab('chats'); setTab('chats'); setIsMobileChatOpen(false); }}>
+        <button className={mobileTab === 'chats' ? 'active' : ''} onClick={() => { setMobileTab('chats'); setTab('chats'); closeChat(); }}>
           <IconChat /> Chats
         </button>
-        <button className={mobileTab === 'rooms' ? 'active' : ''} onClick={() => { setMobileTab('rooms'); setTab('rooms'); setIsMobileChatOpen(false); }}>
+        <button className={mobileTab === 'rooms' ? 'active' : ''} onClick={() => { setMobileTab('rooms'); setTab('rooms'); closeChat(); }}>
           <IconRooms /> Rooms
         </button>
-        <button className={mobileTab === 'profile' ? 'active' : ''} onClick={() => { setMobileTab('profile'); setIsMobileChatOpen(false); }}>
+        <button className={mobileTab === 'profile' ? 'active' : ''} onClick={() => { setMobileTab('profile'); closeChat(); }}>
           <IconProfile /> Profile
         </button>
       </div>
 
       {mobileTab === 'profile' && !isMobileChatOpen && (
         <div className="mobile-tab-profile" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: 'calc(100vh - 60px)', zIndex: 50, background: theme === 'dark' ? '#000' : '#f2f2f7' }}>
-          <div style={{ marginTop: '50px', textAlign: 'center' }}>
+          <div style={{ position: 'absolute', top: 20, left: 20 }}>
+             <button className="back-btn" onClick={() => { setMobileTab('chats'); setTab('chats'); }}><IconBack /></button>
+          </div>
+          <div style={{ marginTop: '80px', textAlign: 'center' }}>
             <h2 style={{ marginBottom: '30px' }}>My Profile</h2>
             <div className="avatar" style={{ width: 120, height: 120, fontSize: 50, margin: '0 auto 20px' }} onClick={() => profilePicRef.current?.click()}>
               {me?.avatar_url && me.avatar_url.startsWith('http') ? <img src={me.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (me?.username?.[0]?.toUpperCase() || '?')}
