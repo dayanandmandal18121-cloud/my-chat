@@ -186,19 +186,17 @@ export default function Home() {
     return () => { supabase.removeChannel(room); };
   }, [session]);
 
-  // LOAD ME
   useEffect(() => {
     if (!session) return;
     supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => setMe(data));
   }, [session]);
 
-  // LOAD ROOMS
   useEffect(() => {
     if (!session) return;
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
-  // 2. REAL-TIME DM LIST & NOTIFICATION
+  // 2. REAL-TIME DM LIST & AUTO REFRESH
   useEffect(() => {
     if (!session) return;
     
@@ -224,12 +222,10 @@ export default function Home() {
         loadDMs(); 
         const newMsg = payload.new;
         
-        // Auto refresh if message is in the chat we are currently viewing
         if (newMsg.dm_id === currentDmId.current) {
           window.location.reload(); 
         }
         
-        // Show red dot for other chats
         if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
           setHasNewMsg(true);
           setHighlightedDm(newMsg.dm_id);
@@ -407,16 +403,6 @@ export default function Home() {
               </div>
             </>
           )}
-        </div>
-        <div className="sidebar-footer">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="avatar" style={{ width: 32, height: 32 }} onClick={() => profilePicRef.current?.click()}>
-              {me?.avatar_url && me.avatar_url.startsWith('http') ? <img src={me.avatar_url} alt="" /> : (me?.username?.[0]?.toUpperCase() || '?')}
-            </div>
-            <span>@{me?.username || 'me'} {isUploading && '...'}</span>
-            <input type="file" ref={profilePicRef} hidden accept="image/*" onChange={uploadAvatar} />
-          </div>
-          <button onClick={() => supabase.auth.signOut()}>Sign out</button>
         </div>
       </aside>
 
