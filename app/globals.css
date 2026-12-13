@@ -104,7 +104,7 @@ body.light .bubble.them { background: #e5e5ea; color: #000; border-bottom-left-r
 .theme-toggle:hover { background: rgba(128,128,128,0.2); }
 .back-btn { display: flex; background: none; border: none; color: inherit; font-size: 24px; cursor: pointer; margin-right: 10px; align-items: center; justify-content: center; }
 
-/* MOBILE & DESKTOP DOCKBAR */
+/* DOCKBAR */
 .mobile-dockbar {
   display: flex;
   justify-content: space-around;
@@ -124,10 +124,9 @@ body.light .mobile-dockbar { background: #fff; border-top: 1px solid #e5e5ea; }
 .mobile-dockbar button svg { margin-bottom: 4px; }
 .nav-dot { position: absolute; top: 8px; right: 25%; width: 8px; height: 8px; background: #ff453a; border-radius: 50%; }
 
-/* MOBILE RESPONSIVE (Dockbar remains visible) */
+/* MOBILE */
 @media (max-width: 768px) {
-  .app { position: relative; }
-  .sidebar { width: 100%; border-right: none; height: calc(100vh - 60px); display: flex; } /* Sidebar takes full width on mobile */
+  .sidebar { width: 100%; border-right: none; height: calc(100vh - 60px); display: flex; }
   .chat { display: none; position: absolute; top: 0; left: 0; width: 100%; height: calc(100vh - 60px); z-index: 100; }
   .chat.active { display: flex; }
   .mobile-tab-profile { padding: 20px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; height: calc(100vh - 60px); }

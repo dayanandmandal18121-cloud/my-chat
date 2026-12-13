@@ -9,11 +9,28 @@ const supabase = createClient(
 
 const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+// ICONS
 const IconBack = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>;
 const IconChat = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>;
 const IconRooms = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>;
 const IconProfile = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>;
 const IconOnline = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="3" fill="currentColor"></circle></svg>;
+
+// AUTO PAGE REFRESHER COMPONENT
+function AutoPageRefresher({ currentDmId, sessionId }) {
+  useEffect(() => {
+    if (!sessionId) return;
+    const ch = supabase.channel('auto-refresh-dm')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
+        const newMsg = payload.new;
+        if (newMsg.dm_id === currentDmId && newMsg.sender_id !== sessionId) {
+          window.location.reload();
+        }
+      }).subscribe();
+    return () => supabase.removeChannel(ch);
+  }, [currentDmId, sessionId]);
+  return null;
+}
 
 function Auth({ onSessionExpired }) {
   const [email, setEmail] = useState('');
@@ -162,7 +179,7 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // 1. ONLINE PRESENCE TRACKING
+  // 1. PRESENCE TRACKING (ONLINE USERS)
   useEffect(() => {
     if (!session) return;
     const room = supabase.channel('online-users', { config: { presence: { key: session.user.id } } });
@@ -186,17 +203,19 @@ export default function Home() {
     return () => { supabase.removeChannel(room); };
   }, [session]);
 
+  // LOAD ME
   useEffect(() => {
     if (!session) return;
     supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => setMe(data));
   }, [session]);
 
+  // LOAD ROOMS
   useEffect(() => {
     if (!session) return;
     supabase.from('rooms').select('*').order('created_at').then(({ data }) => setRooms(data || []));
   }, [session]);
 
-  // 2. REAL-TIME DM LIST & AUTO REFRESH
+  // 2. REAL-TIME DM LIST & NOTIFICATION
   useEffect(() => {
     if (!session) return;
     
@@ -221,10 +240,6 @@ export default function Home() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
         loadDMs(); 
         const newMsg = payload.new;
-        
-        if (newMsg.dm_id === currentDmId.current) {
-          window.location.reload(); 
-        }
         
         if (newMsg.sender_id !== session.user.id && newMsg.dm_id !== currentDmId.current) {
           setHasNewMsg(true);
@@ -336,6 +351,8 @@ export default function Home() {
 
   return (
     <div className="app">
+      <AutoPageRefresher currentDmId={dmId} sessionId={session.user.id} />
+
       <aside className="sidebar" style={{ display: (isMobileChatOpen) ? 'none' : 'flex' }}>
         <div className="sidebar-header">
           <div className="header-top">
